@@ -32,7 +32,8 @@ void app_init(int argc, char** argv) {
     glutInit(&argc, argv);
     glutInitDisplayMode(GLUT_DOUBLE | GLUT_RGB | GLUT_DEPTH);
     glutInitWindowSize(1100, 760);
-    glutCreateWindow("Wave tunneling - penetration depth");
+    glutCreateWindow("Волновое туннелирование — глубина проникновения");
+    renderer_init_font();
     glutDisplayFunc(on_display);
     glutReshapeFunc(on_reshape);
     glutKeyboardFunc(on_keyboard);
@@ -41,8 +42,10 @@ void app_init(int argc, char** argv) {
 }
 
 void app_run(void) {
-    std::printf("ВОЛНОВОЕ ТУННЕЛИРОВАНИЕ\n");
-    std::printf("d/D - увеличить/уменьшить ширину барьера; s/S - увеличить/уменьшить глубину проникновения; w/W - длина волны\n");
-    std::printf("Стрелки - вращение; R - авто-вращение; ESC - выход\n");
+    std::printf("=== ВОЛНОВОЕ ТУННЕЛИРОВАНИЕ ===\n");
+    std::printf("D/d — уменьшить/увеличить ширину барьера\n");
+    std::printf("S/s — уменьшить/увеличить глубину проникновения\n");
+    std::printf("W/w — уменьшить/увеличить длину волны\n");
+    std::printf("Стрелки — вращение сцены; R — авто-вращение; ESC — выход\n\n");
     glutMainLoop();
 }

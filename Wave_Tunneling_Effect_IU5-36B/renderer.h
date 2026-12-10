@@ -3,13 +3,16 @@
 
 #include "scene.h"
 
-// Отрисовка всей сцены
+// Инициализация шрифта с поддержкой русского языка.
+void renderer_init_font(void);
+
+// Отрисовка всей 3D-сцены.
 void renderer_draw(const Scene* s);
 
-// Отрисовка информационного оверлея (2D текст поверх 3D)
+// Отрисовка русскоязычной справочной информации поверх 3D-сцены.
 void renderer_draw_overlay(const Scene* s);
 
-// Настройка проекции при изменении размера окна
+// Настройка проекции при изменении размера окна.
 void renderer_reshape(int w, int h);
 
 #endif // RENDERER_H

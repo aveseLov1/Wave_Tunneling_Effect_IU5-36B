@@ -159,6 +159,7 @@ WaveTunneling: CMakeFiles/WaveTunneling.dir/build.make
 WaveTunneling: /usr/lib/x86_64-linux-gnu/libGLU.so
 WaveTunneling: /usr/lib/x86_64-linux-gnu/libglut.so
 WaveTunneling: /usr/lib/x86_64-linux-gnu/libXi.so
+WaveTunneling: /usr/lib/x86_64-linux-gnu/libfreetype.so
 WaveTunneling: /usr/lib/x86_64-linux-gnu/libGLX.so
 WaveTunneling: /usr/lib/x86_64-linux-gnu/libOpenGL.so
 WaveTunneling: CMakeFiles/WaveTunneling.dir/link.txt

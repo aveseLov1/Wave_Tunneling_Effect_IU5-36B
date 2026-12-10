@@ -4,7 +4,7 @@
 # compile CXX with /usr/bin/c++
 CXX_DEFINES = 
 
-CXX_INCLUDES = 
+CXX_INCLUDES = -isystem /usr/include/freetype2
 
 CXX_FLAGS = -std=c++11 -Wall -Wextra
 

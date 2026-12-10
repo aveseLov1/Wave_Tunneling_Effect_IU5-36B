@@ -1,0 +1,5 @@
+Откройте терминал в этой папке.
+Установите зависимости по инструкции в README.txt.
+Затем выполните: cmake -S . -B build
+cmake --build build -j"$(nproc)"
+./build/WaveTunneling
