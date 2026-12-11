@@ -1,5 +1,15 @@
-Откройте терминал в этой папке.
-Установите зависимости по инструкции в README.txt.
-Затем выполните: cmake -S . -B build
-cmake --build build -j"$(nproc)"
-./build/WaveTunneling
+1. Установите зависимости:
+   sudo apt update
+   sudo apt install build-essential cmake freeglut3-dev libgl1-mesa-dev libglu1-mesa-dev libfreetype-dev fonts-dejavu-core
+
+2. Откройте терминал в корневой папке проекта.
+
+3. Соберите:
+   cmake -S . -B build
+   cmake --build build -j"$(nproc)"
+
+4. Запустите:
+   ./build/WaveTunneling
+
+Ползунки и кнопки находятся в верхней панели окна. Нажмите «ТЕОРИЯ», чтобы
+открыть справку по квантовому туннелированию.

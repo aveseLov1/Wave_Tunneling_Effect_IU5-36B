@@ -1,27 +1,27 @@
 #ifndef SCENE_H
 #define SCENE_H
 
-// Состояние визуализируемой сцены.
 struct Scene {
-    float gap;          // ширина потенциального барьера d
-    float sigma;        // характерная глубина проникновения δ
-    float wavelength;   // длина волны λ
-    float time;         // время анимации
-    float rotX;         // наклон камеры
-    float rotY;         // поворот камеры
-    bool  autoRotate;   // автоматическое вращение
+    float gap;          // ширина барьера, внутренние единицы = нм
+    float sigma;        // глубина проникновения, нм
+    float wavelength;   // длина волны, нм
+    float amplitude;    // относительная амплитуда
+    float time;
+    float rotX;
+    float rotY;
+    float transparency; // 0..1, прозрачность барьера
+    int strands;         // число волновых линий
+    int unitMode;        // 0 нм, 1 мкм, 2 Å
+    bool autoRotate;
+    bool sourceOn;
+    bool showTheory;
 };
 
-// Инициализация сцены значениями по умолчанию.
 void scene_init(Scene* s);
-
-// Упрощённый коэффициент прохождения T = exp(-2d/δ).
 float scene_calc_T(const Scene* s);
-
-// Волновое число k = 2π/λ.
 float scene_calc_k(const Scene* s);
-
-// Обновление времени анимации.
 void scene_update(Scene* s, float dt);
+float scene_display_value(float nm, int unitMode);
+const char* scene_unit_name(int unitMode);
 
-#endif // SCENE_H
+#endif

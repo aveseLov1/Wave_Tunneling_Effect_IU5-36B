@@ -6,225 +6,169 @@
 
 #include <cmath>
 #include <cstdio>
-#include <cstring>
-#include <string>
+#include <cstdlib>
 #include <vector>
 
 #include <ft2build.h>
-#include FT_FREETYPE_H
+#include FT_FREETYPE_H>
 
 namespace {
 
-const float X_MIN = -6.0f;
-const float X_MAX =  6.0f;
+const float X0 = -5.5f;
+const float X1 =  5.5f;
 
-const float Y_MIN = -2.2f;
-const float Y_MAX =  2.2f;
+const float CUBE_X = 5.9f;
+const float CUBE_Y = 2.25f;
+const float CUBE_Z = 1.6f;
 
-const float WAVE_AMP = 0.65f;
-
-FT_Library fontLibrary = nullptr;
-FT_Face fontFace = nullptr;
-
+FT_Library ftLibrary = nullptr;
+FT_Face ftFace = nullptr;
 bool fontReady = false;
 
 
-// --------------------------------------------------
-// Амплитуда волны в зависимости от координаты X
-// --------------------------------------------------
+// ==================================================
+// UTF-8
+// ==================================================
 
-float amplitude_at(float x, const Scene* s) {
-    const float left = -s->gap * 0.5f;
-    const float right = s->gap * 0.5f;
+unsigned int utf8_next(const unsigned char*& p) {
 
-    if (x < left)
-        return WAVE_AMP;
-
-    if (x <= right)
-        return WAVE_AMP * expf(-(x - left) / s->sigma);
-
-    return WAVE_AMP * expf(-s->gap / s->sigma);
-}
-
-
-// --------------------------------------------------
-// Преобразование UTF-8 в Unicode
-// --------------------------------------------------
-
-unsigned int next_utf8_codepoint(
-    const unsigned char*& p
-) {
-    if (*p == 0)
+    if (!*p)
         return 0;
 
-    unsigned int cp = 0;
+    unsigned int c;
 
     if (*p < 0x80) {
-        cp = *p;
-        ++p;
+        c = *p++;
+        return c;
     }
-    else if ((*p & 0xE0) == 0xC0 && p[1]) {
-        cp = ((*p & 0x1F) << 6)
-           | (p[1] & 0x3F);
 
+    if ((*p & 0xE0) == 0xC0 && p[1]) {
+        c = ((*p & 31) << 6) | (p[1] & 63);
         p += 2;
+        return c;
     }
-    else if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) {
-        cp = ((*p & 0x0F) << 12)
-           | ((p[1] & 0x3F) << 6)
-           | (p[2] & 0x3F);
+
+    if ((*p & 0xF0) == 0xE0 && p[1] && p[2]) {
+        c = ((*p & 15) << 12)
+          | ((p[1] & 63) << 6)
+          | (p[2] & 63);
 
         p += 3;
+        return c;
     }
-    else if ((*p & 0xF8) == 0xF0 &&
-             p[1] && p[2] && p[3]) {
 
-        cp = ((*p & 0x07) << 18)
-           | ((p[1] & 0x3F) << 12)
-           | ((p[2] & 0x3F) << 6)
-           | (p[3] & 0x3F);
+    if ((*p & 0xF8) == 0xF0 &&
+        p[1] && p[2] && p[3]) {
+
+        c = ((*p & 7) << 18)
+          | ((p[1] & 63) << 12)
+          | ((p[2] & 63) << 6)
+          | (p[3] & 63);
 
         p += 4;
-    }
-    else {
-        ++p;
+        return c;
     }
 
-    return cp;
+    ++p;
+    return '?';
 }
 
 
-// --------------------------------------------------
-// Отрисовка одного символа через FreeType
-// --------------------------------------------------
+// ==================================================
+// ОТРИСОВКА СИМВОЛА
+// ==================================================
 
-void draw_glyph(unsigned int codepoint) {
+void glyph(unsigned int cp) {
 
-    if (!fontReady)
+    if (!fontReady ||
+        FT_Load_Char(ftFace, cp, FT_LOAD_RENDER))
         return;
 
-    if (FT_Load_Char(
-            fontFace,
-            codepoint,
-            FT_LOAD_RENDER
-        ) != 0) {
-        return;
-    }
+    FT_GlyphSlot g = ftFace->glyph;
+    const FT_Bitmap& bm = g->bitmap;
 
-    const FT_GlyphSlot glyph = fontFace->glyph;
-    const FT_Bitmap& bm = glyph->bitmap;
-
-    const int width = static_cast<int>(bm.width);
-    const int rows = static_cast<int>(bm.rows);
+    const int w = static_cast<int>(bm.width);
+    const int h = static_cast<int>(bm.rows);
 
     const float advance =
-        static_cast<float>(glyph->advance.x) / 64.0f;
+        static_cast<float>(g->advance.x) / 64.0f;
 
-    // Пробелы и пустые символы:
-    // просто перемещаем позицию следующего символа.
-
-    if (width <= 0 || rows <= 0) {
-        glBitmap(
-            0, 0,
-            0.0f, 0.0f,
-            advance, 0.0f,
-            nullptr
-        );
-
+    if (w <= 0 || h <= 0) {
+        glBitmap(0, 0, 0, 0, advance, 0, nullptr);
         return;
     }
 
-    // Размер одной строки в битах.
-    const int stride = (width + 7) / 8;
+    const int stride = (w + 7) / 8;
 
-    std::vector<GLubyte> bitmap(
-        static_cast<size_t>(stride * rows),
+    std::vector<GLubyte> bits(
+        static_cast<size_t>(stride) * h,
         0
     );
 
     const int pitch = bm.pitch;
     const int absPitch = std::abs(pitch);
 
-    // Переводим изображение FreeType
-    // в формат однобитного изображения OpenGL.
+    for (int row = 0; row < h; ++row) {
 
-    for (int row = 0; row < rows; ++row) {
+        const int sr =
+            pitch >= 0 ? row : h - 1 - row;
 
-        const int sourceRow =
-            pitch >= 0 ? row : rows - 1 - row;
+        const unsigned char* src =
+            bm.buffer + sr * absPitch;
 
-        const unsigned char* source =
-            bm.buffer + sourceRow * absPitch;
+        const int dr = h - 1 - row;
 
-        const int destinationRow = rows - 1 - row;
+        for (int col = 0; col < w; ++col) {
 
-        for (int col = 0; col < width; ++col) {
-
-            unsigned char value = 0;
+            unsigned char v = 0;
 
             if (bm.pixel_mode == FT_PIXEL_MODE_GRAY) {
-                value = source[col];
+                v = src[col];
             }
             else if (bm.pixel_mode == FT_PIXEL_MODE_MONO) {
-                value = (source[col / 8] &
+                v = (src[col / 8] &
                     (0x80 >> (col % 8))) ? 255 : 0;
             }
 
-            // Порог яркости символа.
-            if (value > 80) {
-
-                const size_t index =
-                    static_cast<size_t>(
-                        destinationRow * stride + col / 8
-                    );
-
-                bitmap[index] |=
-                    static_cast<GLubyte>(
-                        0x80 >> (col % 8)
-                    );
+            if (v > 80) {
+                bits[
+                    static_cast<size_t>(dr) * stride
+                    + col / 8
+                ] |= static_cast<GLubyte>(
+                    0x80 >> (col % 8)
+                );
             }
         }
     }
 
-    // Важно для правильного чтения битового изображения.
     glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
     glPixelStorei(GL_UNPACK_LSB_FIRST, GL_FALSE);
 
-    // Корректируем положение символа относительно
-    // базовой линии текста.
-
-    const GLfloat xOrigin =
-        -static_cast<GLfloat>(glyph->bitmap_left);
-
-    const GLfloat yOrigin =
-        static_cast<GLfloat>(
-            rows - glyph->bitmap_top
-        );
-
     glBitmap(
-        width,
-        rows,
-        xOrigin,
-        yOrigin,
+        w,
+        h,
+        -static_cast<GLfloat>(g->bitmap_left),
+        static_cast<GLfloat>(h - g->bitmap_top),
         advance,
         0.0f,
-        bitmap.data()
+        bits.data()
     );
 }
 
 
-// --------------------------------------------------
-// Универсальная отрисовка UTF-8 текста
-// --------------------------------------------------
+// ==================================================
+// ТЕКСТ 2D
+// ==================================================
 
-void draw_utf8_text(const char* str) {
+void text(float x, float y, const char* str) {
 
     if (!str)
         return;
 
+    glRasterPos2f(x, y);
+
     if (!fontReady) {
 
-        // Резервный вариант без поддержки кириллицы.
         for (const unsigned char* p =
                  reinterpret_cast<const unsigned char*>(str);
              *p;
@@ -244,55 +188,123 @@ void draw_utf8_text(const char* str) {
     const unsigned char* p =
         reinterpret_cast<const unsigned char*>(str);
 
-    while (*p) {
-
-        const unsigned int codepoint =
-            next_utf8_codepoint(p);
-
-        if (codepoint == 0)
-            break;
-
-        draw_glyph(codepoint);
-    }
+    while (*p)
+        glyph(utf8_next(p));
 }
 
 
-// --------------------------------------------------
-// Текст в 2D
-// --------------------------------------------------
+// ==================================================
+// ТЕКСТ 3D
+// ==================================================
 
-void draw_text(float x, float y, const char* str) {
-
-    glRasterPos2f(x, y);
-
-    draw_utf8_text(str);
-}
-
-
-// --------------------------------------------------
-// Текст в 3D
-// --------------------------------------------------
-
-void draw_text_3d(
+void world_text(
     float x,
     float y,
     float z,
     const char* str
 ) {
 
+    if (!str)
+        return;
+
     glRasterPos3f(x, y, z);
 
-    draw_utf8_text(str);
+    const unsigned char* p =
+        reinterpret_cast<const unsigned char*>(str);
+
+    if (!fontReady) {
+
+        while (*p) {
+            unsigned int c = utf8_next(p);
+
+            if (c < 128) {
+                glutBitmapCharacter(
+                    GLUT_BITMAP_9_BY_15,
+                    static_cast<int>(c)
+                );
+            }
+        }
+
+        return;
+    }
+
+    while (*p)
+        glyph(utf8_next(p));
 }
 
 
-// --------------------------------------------------
-// Отрисовка потенциального барьера
-// --------------------------------------------------
+// ==================================================
+// ВСПОМОГАТЕЛЬНЫЕ ФУНКЦИИ
+// ==================================================
 
-void draw_barrier(const Scene* s) {
+void rect(
+    float x,
+    float y,
+    float w,
+    float h,
+    float r,
+    float g,
+    float b,
+    float a
+) {
 
-    const float width = s->gap;
+    glColor4f(r, g, b, a);
+
+    glBegin(GL_QUADS);
+
+    glVertex2f(x, y);
+    glVertex2f(x + w, y);
+    glVertex2f(x + w, y + h);
+    glVertex2f(x, y + h);
+
+    glEnd();
+}
+
+
+float clamp01(float x) {
+
+    if (x < 0.0f)
+        return 0.0f;
+
+    if (x > 1.0f)
+        return 1.0f;
+
+    return x;
+}
+
+
+// ==================================================
+// АМПЛИТУДА ВОЛНЫ
+// ==================================================
+
+float wave_envelope(float x, const Scene* s) {
+
+    const float left = -s->gap * 0.5f;
+    const float right = s->gap * 0.5f;
+
+    if (x < left)
+        return s->amplitude;
+
+    if (x <= right) {
+        return s->amplitude *
+            expf(-(x - left) / s->sigma);
+    }
+
+    return s->amplitude *
+        expf(-s->gap / s->sigma);
+}
+
+
+// ==================================================
+// ПРОЗРАЧНЫЙ 3D-КУБ
+// ==================================================
+
+void draw_cube() {
+
+    glDisable(GL_LIGHTING);
+
+    // Сначала рисуем прозрачные стенки.
+    // Они не должны записываться в буфер глубины.
 
     glEnable(GL_BLEND);
 
@@ -301,209 +313,423 @@ void draw_barrier(const Scene* s) {
         GL_ONE_MINUS_SRC_ALPHA
     );
 
+    glDepthMask(GL_FALSE);
+
+    glDisable(GL_CULL_FACE);
+
+    // Небольшая прозрачность стенок куба.
+    // Это отдельный параметр, не связанный
+    // с прозрачностью потенциального барьера.
+
+    glColor4f(
+        0.18f,
+        0.42f,
+        0.75f,
+        0.075f
+    );
+
+    glBegin(GL_QUADS);
+
+    // ------------------------------------------
+    // Передняя стенка
+    // ------------------------------------------
+
+    glVertex3f(-CUBE_X, -CUBE_Y, CUBE_Z);
+    glVertex3f( CUBE_X, -CUBE_Y, CUBE_Z);
+    glVertex3f( CUBE_X,  CUBE_Y, CUBE_Z);
+    glVertex3f(-CUBE_X,  CUBE_Y, CUBE_Z);
+
+    // ------------------------------------------
+    // Задняя стенка
+    // ------------------------------------------
+
+    glVertex3f(-CUBE_X, -CUBE_Y, -CUBE_Z);
+    glVertex3f(-CUBE_X,  CUBE_Y, -CUBE_Z);
+    glVertex3f( CUBE_X,  CUBE_Y, -CUBE_Z);
+    glVertex3f( CUBE_X, -CUBE_Y, -CUBE_Z);
+
+    // ------------------------------------------
+    // Левая стенка
+    // ------------------------------------------
+
+    glVertex3f(-CUBE_X, -CUBE_Y, -CUBE_Z);
+    glVertex3f(-CUBE_X, -CUBE_Y,  CUBE_Z);
+    glVertex3f(-CUBE_X,  CUBE_Y,  CUBE_Z);
+    glVertex3f(-CUBE_X,  CUBE_Y, -CUBE_Z);
+
+    // ------------------------------------------
+    // Правая стенка
+    // ------------------------------------------
+
+    glVertex3f(CUBE_X, -CUBE_Y, -CUBE_Z);
+    glVertex3f(CUBE_X,  CUBE_Y, -CUBE_Z);
+    glVertex3f(CUBE_X,  CUBE_Y,  CUBE_Z);
+    glVertex3f(CUBE_X, -CUBE_Y,  CUBE_Z);
+
+    // ------------------------------------------
+    // Верхняя стенка
+    // ------------------------------------------
+
+    glVertex3f(-CUBE_X, CUBE_Y, -CUBE_Z);
+    glVertex3f(-CUBE_X, CUBE_Y,  CUBE_Z);
+    glVertex3f( CUBE_X, CUBE_Y,  CUBE_Z);
+    glVertex3f( CUBE_X, CUBE_Y, -CUBE_Z);
+
+    // ------------------------------------------
+    // Нижняя стенка
+    // ------------------------------------------
+
+    glVertex3f(-CUBE_X, -CUBE_Y, -CUBE_Z);
+    glVertex3f( CUBE_X, -CUBE_Y, -CUBE_Z);
+    glVertex3f( CUBE_X, -CUBE_Y,  CUBE_Z);
+    glVertex3f(-CUBE_X, -CUBE_Y,  CUBE_Z);
+
+    glEnd();
+
+    glDepthMask(GL_TRUE);
+
+    glEnable(GL_CULL_FACE);
+
+    glDisable(GL_BLEND);
+
+
+    // Контур куба рисуем поверх стенок.
+
+    glColor4f(
+        0.55f,
+        0.72f,
+        0.95f,
+        0.85f
+    );
+
+    glLineWidth(1.4f);
+
+    glPushMatrix();
+
+    glScalef(
+        11.8f,
+        4.5f,
+        3.2f
+    );
+
+    glutWireCube(1.0);
+
+    glPopMatrix();
+}
+
+
+// ==================================================
+// ПОТЕНЦИАЛЬНЫЙ БАРЬЕР
+// ==================================================
+
+void draw_barrier(const Scene* s) {
+
+    const float a = clamp01(s->transparency);
+
+    glEnable(GL_BLEND);
+
+    glBlendFunc(
+        GL_SRC_ALPHA,
+        GL_ONE_MINUS_SRC_ALPHA
+    );
+
+    glDepthMask(GL_FALSE);
+
+    // Прозрачность барьера.
+    // Чем больше параметр transparency,
+    // тем прозрачнее барьер.
+
     glColor4f(
         1.0f,
-        0.48f,
+        0.38f,
         0.08f,
-        0.22f
+        0.85f - 0.72f * a
     );
 
     glPushMatrix();
 
     glScalef(
-        width,
-        4.2f,
-        1.2f
+        s->gap,
+        4.0f,
+        2.8f
     );
 
     glutSolidCube(1.0);
 
     glPopMatrix();
 
-    glDisable(GL_BLEND);
-
     // Контур барьера.
 
-    glColor3f(
+    glColor4f(
         1.0f,
-        0.62f,
-        0.18f
+        0.72f,
+        0.25f,
+        0.9f
     );
 
     glLineWidth(2.0f);
 
-    glBegin(GL_LINE_LOOP);
+    glPushMatrix();
 
-    glVertex3f(-width / 2, Y_MIN, -0.02f);
-    glVertex3f( width / 2, Y_MIN, -0.02f);
-    glVertex3f( width / 2, Y_MAX, -0.02f);
-    glVertex3f(-width / 2, Y_MAX, -0.02f);
+    glScalef(
+        s->gap,
+        4.0f,
+        2.8f
+    );
 
-    glEnd();
+    glutWireCube(1.0);
+
+    glPopMatrix();
+
+    glDepthMask(GL_TRUE);
+
+    glDisable(GL_BLEND);
 }
 
 
-// --------------------------------------------------
-// Отрисовка поверхности волны
-// --------------------------------------------------
+// ==================================================
+// ИСТОЧНИК ВОЛНЫ
+// ==================================================
 
-void draw_wave_surface(const Scene* s) {
+void draw_source(const Scene* s) {
 
-    const int nx = 260;
-    const int ny = 36;
-
-    const float k = scene_calc_k(s);
-
-    const float phase = s->time * 3.0f;
-
-    const float dx =
-        (X_MAX - X_MIN) / nx;
-
-    const float dy =
-        (Y_MAX - Y_MIN) / ny;
+    if (!s->sourceOn)
+        return;
 
     glEnable(GL_BLEND);
 
-    glBlendFunc(
-        GL_SRC_ALPHA,
-        GL_ONE_MINUS_SRC_ALPHA
+    glBlendFunc(GL_SRC_ALPHA, GL_ONE);
+
+    for (int i = 4; i >= 1; --i) {
+
+        const float radius = 0.18f * i;
+
+        glColor4f(
+            0.12f,
+            0.68f,
+            1.0f,
+            0.035f + 0.018f * (5 - i)
+        );
+
+        glPushMatrix();
+
+        glTranslatef(-5.35f, 0.0f, 0.0f);
+
+        glutSolidSphere(
+            radius,
+            18,
+            12
+        );
+
+        glPopMatrix();
+    }
+
+    glColor3f(
+        0.75f,
+        0.95f,
+        1.0f
     );
 
-    glDisable(GL_CULL_FACE);
+    glPushMatrix();
 
-    for (int i = 0; i < nx; ++i) {
+    glTranslatef(-5.35f, 0.0f, 0.0f);
 
-        const float x0 = X_MIN + i * dx;
-        const float x1 = x0 + dx;
+    glutSolidSphere(
+        0.13f,
+        20,
+        16
+    );
 
-        const float a0 = amplitude_at(x0, s);
-        const float a1 = amplitude_at(x1, s);
+    glPopMatrix();
 
-        const float xm = 0.5f * (x0 + x1);
+    glDisable(GL_BLEND);
+}
 
-        const float left = -s->gap * 0.5f;
-        const float right = s->gap * 0.5f;
 
-        // Цвет зависит от области распространения волны.
+// ==================================================
+// ВОЛНОВЫЕ СТРУНЫ
+// ==================================================
 
-        if (xm < left) {
+void draw_strands(const Scene* s) {
 
-            // Падающая волна.
-            glColor4f(
-                0.10f,
-                0.78f,
-                1.0f,
-                0.92f
+    const float k = scene_calc_k(s);
+    const float phase = s->time * 3.0f;
+
+    glLineWidth(1.8f);
+
+    for (int n = 0; n < s->strands; ++n) {
+
+        const float y =
+            -1.65f +
+            (s->strands == 1
+                ? 0.0f
+                : 3.3f * n / (s->strands - 1));
+
+        const float z =
+            -0.95f + 1.9f * ((n % 3) / 2.0f);
+
+        const float taper =
+            0.82f + 0.18f * cosf(y * 0.65f);
+
+        glBegin(GL_LINE_STRIP);
+
+        for (int i = 0; i <= 420; ++i) {
+
+            const float x =
+                X0 + (X1 - X0) * i / 420.0f;
+
+            const float amp =
+                wave_envelope(x, s);
+
+            const float yy =
+                y +
+                amp * taper *
+                sinf(k * x - phase) * 0.72f;
+
+            if (x < -s->gap * 0.5f) {
+
+                glColor3f(
+                    0.15f,
+                    0.82f,
+                    1.0f
+                );
+
+            }
+            else if (x <= s->gap * 0.5f) {
+
+                glColor3f(
+                    1.0f,
+                    0.58f,
+                    0.13f
+                );
+
+            }
+            else {
+
+                glColor3f(
+                    0.25f,
+                    1.0f,
+                    0.52f
+                );
+            }
+
+            glVertex3f(
+                x,
+                yy,
+                z
             );
-
-        }
-        else if (xm <= right) {
-
-            // Волна внутри барьера.
-            glColor4f(
-                1.0f,
-                0.58f,
-                0.12f,
-                0.95f
-            );
-
-        }
-        else {
-
-            // Прошедшая волна.
-            glColor4f(
-                0.20f,
-                1.0f,
-                0.48f,
-                0.92f
-            );
-        }
-
-        glBegin(GL_QUAD_STRIP);
-
-        for (int j = 0; j <= ny; ++j) {
-
-            const float y = Y_MIN + j * dy;
-
-            const float taper =
-                0.88f + 0.12f * cosf(y * 0.7f);
-
-            const float z0 =
-                a0 * taper * sinf(k * x0 - phase);
-
-            const float z1 =
-                a1 * taper * sinf(k * x1 - phase);
-
-            glVertex3f(x0, y, z0);
-            glVertex3f(x1, y, z1);
         }
 
         glEnd();
     }
-
-    glDisable(GL_BLEND);
-
-    // Центральная ось и вспомогательные линии.
-
-    glColor3f(
-        0.28f,
-        0.34f,
-        0.43f
-    );
-
-    glLineWidth(1.0f);
-
-    glBegin(GL_LINES);
-
-    glVertex3f(X_MIN, 0, 0);
-    glVertex3f(X_MAX, 0, 0);
-
-    for (int i = -5; i <= 5; ++i) {
-
-        glVertex3f(
-            static_cast<float>(i),
-            Y_MIN,
-            0
-        );
-
-        glVertex3f(
-            static_cast<float>(i),
-            Y_MAX,
-            0
-        );
-    }
-
-    glEnd();
 }
 
 
-// --------------------------------------------------
-// Маркер глубины проникновения
-// --------------------------------------------------
+// ==================================================
+// ПОДПИСИ В 3D
+// ==================================================
 
-void draw_penetration_marker(const Scene* s) {
+void draw_world_labels() {
 
-    const float left = -s->gap * 0.5f;
+    glColor3f(0.45f, 0.88f, 1.0f);
 
-    const float x = left + s->sigma;
-
-    glColor3f(
-        1.0f,
-        0.9f,
-        0.2f
+    world_text(
+        -4.9f,
+        2.0f,
+        1.4f,
+        "ИСТОЧНИК"
     );
 
-    glLineWidth(3.0f);
+    glColor3f(1.0f, 0.72f, 0.3f);
 
-    glBegin(GL_LINES);
+    world_text(
+        -0.65f,
+        2.0f,
+        1.4f,
+        "БАРЬЕР"
+    );
 
-    glVertex3f(left, 0.0f, 0.9f);
-    glVertex3f(x, 0.0f, 0.9f);
+    glColor3f(0.45f, 1.0f, 0.62f);
 
-    glVertex3f(x, -0.18f, 0.9f);
-    glVertex3f(x, 0.18f, 0.9f);
+    world_text(
+        2.6f,
+        2.0f,
+        1.4f,
+        "ПРОШЕДШАЯ ВОЛНА"
+    );
+}
 
-    glEnd();
+
+// ==================================================
+// ПОЛЗУНКИ
+// ==================================================
+
+void slider(
+    int y,
+    const char* label,
+    float value,
+    float minV,
+    float maxV,
+    const char* valueText,
+    int width
+) {
+
+    char buf[256];
+
+    std::snprintf(
+        buf,
+        sizeof(buf),
+        "%s: %s",
+        label,
+        valueText
+    );
+
+    glColor3f(0.91f, 0.94f, 1.0f);
+
+    text(
+        18,
+        static_cast<float>(y) + 5,
+        buf
+    );
+
+    const float x0 = 280.0f;
+    const float x1 = static_cast<float>(width) - 28.0f;
+
+    rect(
+        x0,
+        static_cast<float>(y),
+        x1 - x0,
+        4,
+        0.30f,
+        0.37f,
+        0.48f,
+        0.95f
+    );
+
+    const float f =
+        clamp01((value - minV) / (maxV - minV));
+
+    rect(
+        x0,
+        static_cast<float>(y),
+        (x1 - x0) * f,
+        4,
+        0.18f,
+        0.72f,
+        1.0f,
+        1.0f
+    );
+
+    rect(
+        x0 + (x1 - x0) * f - 5,
+        static_cast<float>(y) - 5,
+        10,
+        14,
+        0.9f,
+        0.96f,
+        1.0f,
+        1.0f
+    );
 }
 
 } // namespace
@@ -515,37 +741,29 @@ void draw_penetration_marker(const Scene* s) {
 
 void renderer_init_font(void) {
 
-    if (FT_Init_FreeType(&fontLibrary) != 0) {
-
-        std::fprintf(
-            stderr,
-            "Ошибка инициализации FreeType.\n"
-        );
-
+    if (FT_Init_FreeType(&ftLibrary))
         return;
-    }
 
-    const char* candidates[] = {
+    const char* paths[] = {
 
         "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
 
         "/usr/share/fonts/truetype/liberation2/LiberationSans-Regular.ttf",
 
         "/usr/share/fonts/truetype/freefont/FreeSans.ttf"
-
     };
 
-    for (const char* path : candidates) {
+    for (const char* p : paths) {
 
         if (FT_New_Face(
-                fontLibrary,
-                path,
+                ftLibrary,
+                p,
                 0,
-                &fontFace
+                &ftFace
             ) == 0) {
 
             FT_Set_Pixel_Sizes(
-                fontFace,
+                ftFace,
                 0,
                 15
             );
@@ -555,20 +773,11 @@ void renderer_init_font(void) {
             break;
         }
     }
-
-    if (!fontReady) {
-
-        std::fprintf(
-            stderr,
-            "Не найден шрифт с поддержкой кириллицы.\n"
-            "Установите fonts-dejavu-core.\n"
-        );
-    }
 }
 
 
 // ==================================================
-// ОТРИСОВКА ОСНОВНОЙ 3D-СЦЕНЫ
+// ОСНОВНАЯ 3D-СЦЕНА
 // ==================================================
 
 void renderer_draw(const Scene* s) {
@@ -584,8 +793,8 @@ void renderer_draw(const Scene* s) {
 
     glTranslatef(
         0.0f,
-        -0.15f,
-        -13.5f
+        -0.05f,
+        -14.5f
     );
 
     glRotatef(
@@ -602,64 +811,34 @@ void renderer_draw(const Scene* s) {
         0
     );
 
-    draw_wave_surface(s);
+    // Порядок важен:
+    // сначала прозрачный куб,
+    // затем волновые линии,
+    // затем источник и барьер.
+
+    draw_cube();
+
+    draw_strands(s);
+
+    draw_source(s);
 
     draw_barrier(s);
 
-    draw_penetration_marker(s);
-
-    // Подпись падающей волны.
-
-    glColor3f(
-        0.35f,
-        0.85f,
-        1.0f
-    );
-
-    draw_text_3d(
-        -5.3f,
-        2.45f,
-        0.15f,
-        "ПАДАЮЩАЯ ВОЛНА"
-    );
-
-    // Подпись барьера.
-
-    glColor3f(
-        1.0f,
-        0.65f,
-        0.2f
-    );
-
-    draw_text_3d(
-        -0.65f,
-        2.45f,
-        0.15f,
-        "БАРЬЕР"
-    );
-
-    // Подпись прошедшей волны.
-
-    glColor3f(
-        0.3f,
-        1.0f,
-        0.55f
-    );
-
-    draw_text_3d(
-        2.7f,
-        2.45f,
-        0.15f,
-        "ПРОШЕДШАЯ ВОЛНА"
-    );
+    draw_world_labels();
 }
 
 
 // ==================================================
-// ОТРИСОВКА ИНФОРМАЦИИ ПОВЕРХ 3D-СЦЕНЫ
+// ИНТЕРФЕЙС
 // ==================================================
 
 void renderer_draw_overlay(const Scene* s) {
+
+    const int w =
+        glutGet(GLUT_WINDOW_WIDTH);
+
+    const int h =
+        glutGet(GLUT_WINDOW_HEIGHT);
 
     glMatrixMode(GL_PROJECTION);
 
@@ -669,9 +848,9 @@ void renderer_draw_overlay(const Scene* s) {
 
     gluOrtho2D(
         0,
-        glutGet(GLUT_WINDOW_WIDTH),
+        w,
         0,
-        glutGet(GLUT_WINDOW_HEIGHT)
+        h
     );
 
     glMatrixMode(GL_MODELVIEW);
@@ -682,87 +861,301 @@ void renderer_draw_overlay(const Scene* s) {
 
     glDisable(GL_DEPTH_TEST);
 
-    const float transmission =
-        scene_calc_T(s);
+    glEnable(GL_BLEND);
 
-    const float h =
-        static_cast<float>(
-            glutGet(GLUT_WINDOW_HEIGHT)
-        );
+    glBlendFunc(
+        GL_SRC_ALPHA,
+        GL_ONE_MINUS_SRC_ALPHA
+    );
 
-    char line[320];
+    rect(
+        0,
+        static_cast<float>(h) - 310,
+        static_cast<float>(w),
+        310,
+        0.025f,
+        0.045f,
+        0.085f,
+        0.86f
+    );
+
+    glColor3f(0.95f, 0.97f, 1.0f);
+
+    text(
+        18,
+        static_cast<float>(h) - 28,
+        "КВАНТОВОЕ ТУННЕЛИРОВАНИЕ — ИНТЕРАКТИВНАЯ 3D-МОДЕЛЬ"
+    );
+
+    rect(
+        static_cast<float>(w) - 185,
+        static_cast<float>(h) - 58,
+        165,
+        34,
+        0.10f,
+        0.36f,
+        0.62f,
+        0.98f
+    );
 
     glColor3f(1, 1, 1);
 
-    // Заголовок.
-
-    std::snprintf(
-        line,
-        sizeof(line),
-        "ВОЛНОВОЕ ТУННЕЛИРОВАНИЕ | ТРЁХМЕРНАЯ МОДЕЛЬ"
+    text(
+        static_cast<float>(w) - 164,
+        static_cast<float>(h) - 46,
+        s->showTheory ? "ЗАКРЫТЬ ТЕОРИЮ" : "ТЕОРИЯ  [T]"
     );
 
-    draw_text(
-        18,
-        h - 28,
-        line
-    );
-
-    // Параметры модели.
+    char val[128];
 
     std::snprintf(
-        line,
-        sizeof(line),
-        "Ширина барьера d = %.2f    Глубина проникновения δ = %.2f    Длина волны λ = %.2f",
+        val,
+        sizeof(val),
+        "%.2f отн.",
+        s->amplitude
+    );
+
+    slider(
+        h - 130,
+        "Амплитуда",
+        s->amplitude,
+        0.1f,
+        2.0f,
+        val,
+        w
+    );
+
+    std::snprintf(
+        val,
+        sizeof(val),
+        "%.2f %s",
+        scene_display_value(s->gap, s->unitMode),
+        scene_unit_name(s->unitMode)
+    );
+
+    slider(
+        h - 160,
+        "Ширина барьера d",
         s->gap,
+        0.2f,
+        5.0f,
+        val,
+        w
+    );
+
+    std::snprintf(
+        val,
+        sizeof(val),
+        "%.2f %s",
+        scene_display_value(s->sigma, s->unitMode),
+        scene_unit_name(s->unitMode)
+    );
+
+    slider(
+        h - 190,
+        "Глубина проникновения δ",
         s->sigma,
-        s->wavelength
+        0.1f,
+        3.0f,
+        val,
+        w
     );
-
-    draw_text(
-        18,
-        h - 50,
-        line
-    );
-
-    // Амплитуда на выходе.
 
     std::snprintf(
-        line,
-        sizeof(line),
-        "Амплитуда на выходе A/A₀ = exp(-d/δ) = %.4f",
-        expf(-s->gap / s->sigma)
+        val,
+        sizeof(val),
+        "%d линий",
+        s->strands
     );
 
-    draw_text(
-        18,
-        h - 72,
-        line
+    slider(
+        h - 220,
+        "Интенсивность / число струн",
+        static_cast<float>(s->strands),
+        1,
+        24,
+        val,
+        w
     );
-
-    // Коэффициент прохождения.
 
     std::snprintf(
-        line,
-        sizeof(line),
-        "Коэффициент прохождения T = exp(-2d/δ) = %.4f (%.1f%%)",
-        transmission,
-        transmission * 100.0f
+        val,
+        sizeof(val),
+        "%.0f%%",
+        s->transparency * 100.0f
     );
 
-    draw_text(
-        18,
-        h - 94,
-        line
+    slider(
+        h - 250,
+        "Прозрачность барьера",
+        s->transparency,
+        0,
+        1,
+        val,
+        w
     );
 
-    // Управление.
-
-    draw_text(
-        18,
-        22,
-        "D/d — ширина барьера   S/s — глубина проникновения   W/w — длина волны   Стрелки — вращение   R — авто-вращение   ESC — выход"
+    std::snprintf(
+        val,
+        sizeof(val),
+        "%.3g %s",
+        scene_display_value(s->wavelength, s->unitMode),
+        scene_unit_name(s->unitMode)
     );
+
+    slider(
+        h - 280,
+        "Длина волны λ",
+        s->wavelength,
+        0.1f,
+        10.0f,
+        val,
+        w
+    );
+
+    rect(
+        18, 18, 172, 30,
+        0.08f, 0.30f, 0.48f, 0.95f
+    );
+
+    rect(
+        205, 18, 190, 30,
+        0.08f, 0.30f, 0.48f, 0.95f
+    );
+
+    glColor3f(1, 1, 1);
+
+    text(
+        28,
+        27,
+        s->sourceOn
+            ? "Источник: ВКЛ [L]"
+            : "Источник: ВЫКЛ [L]"
+    );
+
+    char unitLine[128];
+
+    std::snprintf(
+        unitLine,
+        sizeof(unitLine),
+        "Единицы: %s [U]",
+        scene_unit_name(s->unitMode)
+    );
+
+    text(
+        215,
+        27,
+        unitLine
+    );
+
+    char info[256];
+
+    std::snprintf(
+        info,
+        sizeof(info),
+        "λ = %.3g %s   |   T ≈ exp(-2d/δ) = %.4f   |   d/λ = %.2f",
+        scene_display_value(s->wavelength, s->unitMode),
+        scene_unit_name(s->unitMode),
+        scene_calc_T(s),
+        s->gap / s->wavelength
+    );
+
+    glColor3f(0.85f, 0.91f, 1.0f);
+
+    text(
+        420,
+        27,
+        info
+    );
+
+
+    // ------------------------------------------
+    // ОКНО ТЕОРИИ
+    // ------------------------------------------
+
+    if (s->showTheory) {
+
+        rect(
+            35,
+            75,
+            static_cast<float>(w) - 70,
+            static_cast<float>(h) - 360,
+            0.025f,
+            0.04f,
+            0.075f,
+            0.97f
+        );
+
+        glColor3f(0.55f, 0.86f, 1.0f);
+
+        text(
+            58,
+            static_cast<float>(h) - 320,
+            "ТЕОРИЯ: ЧТО ТАКОЕ КВАНТОВОЕ ТУННЕЛИРОВАНИЕ?"
+        );
+
+        const char* lines[] = {
+
+            "1. Частица в квантовой механике описывается волновой функцией ψ. Квадрат её модуля связан с вероятностью обнаружения частицы.",
+
+            "2. На пути частицы находится потенциальный барьер. Если энергия частицы ниже высоты барьера, классически пройти его нельзя.",
+
+            "3. Волновая функция не обрывается на границе: внутри барьера она обычно экспоненциально затухает, но может сохраниться за ним.",
+
+            "4. Поэтому существует ненулевая вероятность обнаружить частицу по другую сторону — это и есть туннелирование.",
+
+            "5. Чем шире/выше барьер, тем обычно меньше вероятность прохождения. Чем больше глубина проникновения, тем медленнее затухание.",
+
+            "ФОРМУЛЫ УПРОЩЁННОЙ МОДЕЛИ:",
+
+            "Амплитуда внутри: A(x) = A₀ · exp(-x/δ).   Оценка прохождения: T ≈ exp(-2d/δ).",
+
+            "Величины: λ — длина волны; d — ширина барьера; δ — характерная глубина затухания; A₀ — начальная амплитуда.",
+
+            "ДЛИНЫ ВОЛН И МАСШТАБЫ:",
+
+            "Универсального минимального или максимального значения λ для туннелирования нет: длина волны зависит от частицы и её импульса.",
+
+            "Для электронов в твёрдых телах характерны масштабы порядка долей нанометра — нескольких нанометров; конкретное значение зависит от энергии.",
+
+            "В модели λ можно менять от 0,1 до 10 нм. Это диапазон визуализации, а не физический предел природы.",
+
+            "Единицы: 1 нм = 10⁻⁹ м; 1 мкм = 1000 нм; 1 Å = 0,1 нм. Переключатель меняет подписи, а не саму геометрию.",
+
+            "ВАЖНО: линии — наглядное изображение волновой функции, а не буквальные нити в пространстве. Это качественная модель.",
+
+            "В ней не решается полностью уравнение Шрёдингера и не учитываются точные коэффициенты отражения/прохождения для заданного потенциала.",
+
+            "Управление: щёлкайте по ползункам; L — источник; U — единицы; T — открыть/закрыть эту теорию; стрелки — вращение; R — авто-вращение."
+        };
+
+        float yy =
+            static_cast<float>(h) - 350;
+
+        for (size_t i = 0;
+             i < sizeof(lines) / sizeof(lines[0]);
+             ++i) {
+
+            if (i == 5 || i == 8) {
+                glColor3f(1.0f, 0.76f, 0.34f);
+            }
+            else {
+                glColor3f(0.91f, 0.94f, 1.0f);
+            }
+
+            text(
+                58,
+                yy,
+                lines[i]
+            );
+
+            yy -= 25.0f;
+        }
+    }
+
+    glDisable(GL_BLEND);
+
+    glEnable(GL_DEPTH_TEST);
 
     glPopMatrix();
 
@@ -771,8 +1164,6 @@ void renderer_draw_overlay(const Scene* s) {
     glPopMatrix();
 
     glMatrixMode(GL_MODELVIEW);
-
-    glEnable(GL_DEPTH_TEST);
 }
 
 
@@ -797,7 +1188,7 @@ void renderer_reshape(int w, int h) {
     glLoadIdentity();
 
     gluPerspective(
-        45.0,
+        43.0,
         (double)w / (double)h,
         0.1,
         100.0
@@ -807,17 +1198,10 @@ void renderer_reshape(int w, int h) {
 
     glEnable(GL_DEPTH_TEST);
 
-    glEnable(GL_BLEND);
-
-    glBlendFunc(
-        GL_SRC_ALPHA,
-        GL_ONE_MINUS_SRC_ALPHA
-    );
-
     glClearColor(
-        0.035f,
-        0.045f,
-        0.09f,
+        0.018f,
+        0.025f,
+        0.055f,
         1.0f
     );
 }
